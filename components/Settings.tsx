@@ -28,10 +28,12 @@ const Settings: React.FC = () => {
         whatsapp: webhooks.whatsappUrl,
     });
 
-    // Initialize Google Calendar client and check auth status
-    googleCalendarService.initClient(() => {
-        setIsGCalConnected(googleCalendarService.isUserSignedIn());
-    });
+    // Check Google Calendar auth status. The service now self-initializes.
+    const checkGCalStatus = async () => {
+        const signedIn = await googleCalendarService.isUserSignedIn();
+        setIsGCalConnected(signedIn);
+    };
+    checkGCalStatus();
   }, []);
 
   const handleProfilePicChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -102,8 +104,8 @@ const Settings: React.FC = () => {
     });
   };
 
-  const handleGCalDisconnect = () => {
-    googleCalendarService.signOut();
+  const handleGCalDisconnect = async () => {
+    await googleCalendarService.signOut();
     setIsGCalConnected(false);
     alert('Disconnected from Google Calendar.');
   };

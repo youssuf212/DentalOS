@@ -21,60 +21,76 @@ class GoogleCalendarService {
     private google: any;
     private tokenClient: any;
     private dentalCalendarId: string | null = null;
-    private isInitialized = false;
+    
+    private initializationPromise: Promise<void> | null = null;
 
-    async initClient(callback: () => void) {
-        if (this.isInitialized) {
-            callback();
-            return;
+    private initialize(): Promise<void> {
+        if (this.initializationPromise) {
+            return this.initializationPromise;
         }
 
-        // Load GAPI and GIS scripts
-        await new Promise<void>((resolve) => {
-            const checkScripts = () => {
-                if (window.gapi && window.google) {
-                    this.gapi = window.gapi;
-                    this.google = window.google;
-                    resolve();
-                } else {
-                    setTimeout(checkScripts, 100);
-                }
-            };
-            checkScripts();
-        });
-        
-        // 1. Initialize GAPI client
-        await new Promise<void>((resolve, reject) => {
-            this.gapi.load('client', async () => {
-                try {
-                    await this.gapi.client.init({
-                        apiKey: GOOGLE_API_KEY,
-                        discoveryDocs: [DISCOVERY_DOC],
+        this.initializationPromise = new Promise(async (resolve, reject) => {
+            try {
+                // 1. Wait for Google API scripts to be loaded on the window
+                await new Promise<void>((resolveScript, rejectScript) => {
+                    let attempts = 0;
+                    const checkScripts = () => {
+                        if (window.gapi && window.google) {
+                            this.gapi = window.gapi;
+                            this.google = window.google;
+                            resolveScript();
+                        } else if (attempts > 50) { // 5-second timeout
+                            rejectScript(new Error("Google API scripts failed to load."));
+                        } else {
+                            attempts++;
+                            setTimeout(checkScripts, 100);
+                        }
+                    };
+                    checkScripts();
+                });
+
+                // 2. Initialize GAPI client for API calls
+                await new Promise<void>((resolveGapi, rejectGapi) => {
+                    this.gapi.load('client', async () => {
+                        try {
+                            await this.gapi.client.init({
+                                apiKey: GOOGLE_API_KEY,
+                                discoveryDocs: [DISCOVERY_DOC],
+                            });
+                            resolveGapi();
+                        } catch (error) {
+                            console.error("Error initializing gapi client", error);
+                            rejectGapi(error);
+                        }
                     });
-                    this.isInitialized = true;
-                    resolve();
-                } catch (error) {
-                    console.error("Error initializing gapi client", error);
-                    reject(error);
-                }
-            });
+                });
+
+                // 3. Initialize GIS client for authentication
+                this.tokenClient = this.google.accounts.oauth2.initTokenClient({
+                    client_id: GOOGLE_CLIENT_ID,
+                    scope: SCOPES,
+                    callback: '', // Callback is handled by the promise wrapper in signIn
+                });
+
+                resolve();
+            } catch (error) {
+                // If initialization fails, reset the promise to allow retries
+                this.initializationPromise = null;
+                reject(error);
+            }
         });
 
-        // 2. Initialize GIS client
-        this.tokenClient = this.google.accounts.oauth2.initTokenClient({
-            client_id: GOOGLE_CLIENT_ID,
-            scope: SCOPES,
-            callback: '', // The callback is handled by the await/promise pattern
-        });
-        
-        callback();
+        return this.initializationPromise;
     }
 
-    isUserSignedIn(): boolean {
-        return this.gapi && this.gapi.client.getToken() !== null;
+    async isUserSignedIn(): Promise<boolean> {
+        await this.initialize();
+        return this.gapi.client.getToken() !== null;
     }
     
     async signIn(): Promise<void> {
+        await this.initialize();
+        
         return new Promise((resolve, reject) => {
             if (!this.tokenClient) {
                 return reject("Token client not initialized");
@@ -99,7 +115,8 @@ class GoogleCalendarService {
         });
     }
 
-    signOut() {
+    async signOut() {
+        await this.initialize();
         const token = this.gapi.client.getToken();
         if (token !== null) {
             this.google.accounts.oauth2.revoke(token.access_token, () => {
@@ -131,7 +148,8 @@ class GoogleCalendarService {
     }
     
     async syncAppointment(appointment: Appointment) {
-        if (!this.isUserSignedIn()) {
+        await this.initialize();
+        if (! (await this.isUserSignedIn())) {
             console.log("Not signed into Google, skipping sync.");
             return;
         }
@@ -176,7 +194,8 @@ class GoogleCalendarService {
     }
 
     async syncAllAppointments() {
-        if (!this.isUserSignedIn()) {
+        await this.initialize();
+        if (!(await this.isUserSignedIn())) {
             await this.signIn();
         }
         
