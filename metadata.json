@@ -1,0 +1,5 @@
+{
+  "name": "Dental Clinic Management",
+  "description": "A modern, clean interface for managing a dental clinic's patients, appointments, and employee statistics. Features include patient registration, implant tracking, and a statistical dashboard.",
+  "requestFramePermissions": []
+}
